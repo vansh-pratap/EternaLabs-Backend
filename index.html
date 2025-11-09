@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Token Aggregator Test</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        
+        @keyframes flash {
+            0% { background-color: rgba(234, 179, 8, 0.2); }
+            100% { background-color: transparent; }
+        }
+        
+        .flash {
+            animation: flash 1s ease-out;
+        }
+
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1f2937;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4b5563;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6b7280;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 min-h-screen p-4 md:p-8">
+
+    <div class="max-w-7xl mx-auto">
+        <header class="flex flex-col md:flex-row justify-between md:items-center mb-6 gap-4">
+            <h1 class="text-3xl font-bold text-white">Token Data Aggregator</h1>
+            
+            <div id="status-container" class="flex items-center gap-2 bg-gray-800 px-4 py-2 rounded-full">
+                <div id="status-indicator" class="w-3 h-3 bg-yellow-500 rounded-full animate-pulse"></div>
+                <span id="status-text" class="text-gray-300">Connecting...</span>
+            </div>
+        </header>
+
+        <div class="bg-gray-800 rounded-lg shadow-xl overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-700">
+                    <thead class="bg-gray-700">
+                        <tr>
+                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">Token</th>
+                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-300 uppercase tracking-wider">Price (SOL)</th>
+                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-300 uppercase tracking-wider">1hr Change</th>
+                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-300 uppercase tracking-wider">Volume (SOL)</th>
+                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-300 uppercase tracking-wider">Market Cap (SOL)</th>
+                            <th scope="col" class="px-6 py-3 text-right text-xs font-medium text-gray-300 uppercase tracking-wider">Source</th>
+                        </tr>
+                    </thead>
+                    <tbody id="token-table-body" class="bg-gray-800 divide-y divide-gray-700">
+                        <tr id="loading-row">
+                            <td colspan="6" class="px-6 py-12 text-center text-gray-400">
+                                <svg class="animate-spin h-8 w-8 text-gray-500 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                </svg>
+                                <span class="mt-2 block">Connecting to backend...</span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <template id="row-template">
+        <tr class="hover:bg-gray-700 transition-colors duration-150">
+            <td class="px-6 py-4 whitespace-nowrap">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0 h-8 w-8 bg-gray-600 rounded-full text-white flex items-center justify-center text-xs font-bold">
+                        <span class="token-initials">?</span>
+                    </div>
+                    <div class="ml-3">
+                        <div class="text-sm font-medium text-white token-name">Token Name</div>
+                        <div class="text-xs text-gray-400 token-ticker">TICKER</div>
+                    </div>
+                </div>
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-right">
+                <div class="text-sm text-white price">0.00</div>
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-right">
+                <div class="text-sm change">0.00%</div>
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-right">
+                <div class="text-sm text-gray-300 volume">0</div>
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-right">
+                <div class="text-sm text-gray-300 marketcap">0</div>
+            </td>
+            <td class="px-6 py-4 whitespace-nowrap text-right">
+                <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full source">source</span>
+            </td>
+        </tr>
+    </template>
+
+
+    <script>
+        const BACKEND_URL = 'http://localhost:3000';
+        const WS_URL = 'http://localhost:3000';
+
+        const tableBody = document.getElementById('token-table-body');
+        const statusIndicator = document.getElementById('status-indicator');
+        const statusText = document.getElementById('status-text');
+        const rowTemplate = document.getElementById('row-template');
+
+        const tokenMap = new Map();
+
+        function formatLargeNumber(num) {
+            if (isNaN(num) || num === 0) return '0';
+            if (Math.abs(num) < 1000) {
+                return num.toFixed(2);
+            }
+            const units = ['', 'K', 'M', 'B', 'T'];
+            const i = Math.floor(Math.log10(Math.abs(num)) / 3);
+            return (num / Math.pow(1000, i)).toFixed(2) + units[i];
+        }
+
+        function formatPrice(price) {
+            if (price < 0.000001) {
+                return price.toExponential(2);
+            }
+            if (price < 0.001) {
+                return price.toFixed(8);
+            }
+            if (price < 1) {
+                return price.toFixed(6);
+            }
+            return price.toFixed(4);
+        }
+
+        function updateTokenInTable(token) {
+            if (!token || !token.tokenAddress) return;
+
+            tokenMap.set(token.tokenAddress, token);
+
+            let row = document.getElementById(token.tokenAddress);
+            if (!row) {
+                row = rowTemplate.content.cloneNode(true).firstElementChild;
+                row.id = token.tokenAddress;
+                if(document.getElementById('loading-row')) {
+                    document.getElementById('loading-row').remove();
+                }
+                tableBody.appendChild(row);
+            }
+
+            const change = token.price1hrChange;
+            const changeEl = row.querySelector('.change');
+            if (change > 0) {
+                changeEl.classList.add('text-green-400');
+                changeEl.classList.remove('text-red-400');
+                changeEl.textContent = `+${change.toFixed(2)}%`;
+            } else {
+                changeEl.classList.add('text-red-400');
+                changeEl.classList.remove('text-green-400');
+                changeEl.textContent = `${change.toFixed(2)}%`;
+            }
+
+            row.querySelector('.token-initials').textContent = token.tokenTicker ? token.tokenTicker[0] : '?';
+            row.querySelector('.token-name').textContent = token.tokenName || 'Unknown';
+            row.querySelector('.token-ticker').textContent = token.tokenTicker || 'N/A';
+            row.querySelector('.price').textContent = formatPrice(token.priceSol);
+            row.querySelector('.volume').textContent = formatLargeNumber(token.volumeSol);
+            row.querySelector('.marketcap').textContent = formatLargeNumber(token.marketCapSol);
+            
+            const sourceEl = row.querySelector('.source');
+            sourceEl.textContent = token.source;
+            if (token.source === 'dexscreener') {
+                sourceEl.classList.add('bg-blue-900', 'text-blue-300');
+                sourceEl.classList.remove('bg-purple-900', 'text-purple-300');
+            } else {
+                sourceEl.classList.add('bg-purple-900', 'text-purple-300');
+                sourceEl.classList.remove('bg-blue-900', 'text-blue-300');
+            }
+        }
+        
+        function flashRow(tokenAddress) {
+            const row = document.getElementById(tokenAddress);
+            if (row) {
+                row.classList.remove('flash');
+                setTimeout(() => {
+                    row.classList.add('flash');
+                }, 10);
+            }
+        }
+        
+        function connectWebSocket() {
+            const socket = io(WS_URL);
+
+            socket.on('connect', () => {
+                console.log('WebSocket Connected!');
+                statusIndicator.classList.remove('bg-yellow-500', 'bg-red-500', 'animate-pulse');
+                statusIndicator.classList.add('bg-green-400');
+                statusText.textContent = 'Online';
+                
+                fetchInitialData();
+            });
+
+            socket.on('disconnect', () => {
+                console.log('WebSocket Disconnected!');
+                statusIndicator.classList.remove('bg-yellow-500', 'bg-green-400');
+                statusIndicator.classList.add('bg-red-500', 'animate-pulse');
+                statusText.textContent = 'Offline';
+            });
+
+            socket.on('data_update', (diffPayload) => {
+                console.log('Received data_update:', diffPayload);
+                if (!Array.isArray(diffPayload)) return;
+                
+                const loadingRow = document.getElementById('loading-row');
+                if(loadingRow) {
+                    loadingRow.remove();
+                }
+
+                for (const token of diffPayload) {
+                    updateTokenInTable(token);
+                    flashRow(token.tokenAddress);
+                }
+            });
+        }
+
+        async function fetchInitialData() {
+            try {
+                const response = await fetch(`${BACKEND_URL}/api/tokens?limit=100&sortBy=volumeSol`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const { data } = await response.json();
+                
+                const loadingRow = document.getElementById('loading-row');
+                if(loadingRow) {
+                    loadingRow.remove();
+                }
+
+                if (!data || data.length === 0) {
+                     if (statusText.textContent === 'Online' && tokenMap.size === 0) {
+                        tableBody.innerHTML = '<tr><td colspan="6" class="px-6 py-12 text-center text-gray-400">Waiting for first data update...</td></tr>';
+                     }
+                     return;
+                }
+                
+                for (const token of data) {
+                    updateTokenInTable(token);
+                }
+
+            } catch (error) {
+                console.error('Failed to fetch initial data:', error);
+                const loadingRow = document.getElementById('loading-row');
+                if(loadingRow) {
+                    loadingRow.remove();
+                }
+                
+                if (statusText.textContent !== 'Online') {
+                    tableBody.innerHTML = `<tr><td colspan="6" class="px-6 py-12 text-center text-red-400">Failed to load data. Is the backend running?</td></tr>`;
+                } else {
+                     if (tokenMap.size === 0) {
+                        tableBody.innerHTML = '<tr><td colspan="6" class="px-6 py-12 text-center text-gray-400">Waiting for first data update...</td></tr>';
+                     }
+                }
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            connectWebSocket();
+        });
+
+    </script>
+</body>
+</html>
