@@ -2,7 +2,8 @@
 
 This project is a high-performance, real-time data pipeline for aggregating token and pair data from multiple decentralized exchanges (DEXs) like DexScreener and GeckoTerminal. It's built with Node.js, TypeScript, Redis, and WebSockets.
 
-**Live Demo URL:** `https://your-project-url.onrender.com`
+**Public URL:** `https://token-aggregrator.onrender.com/`
+**Live Demo URL:** `https://youtu.be/9mPCwtwXwyk`
 
 * **API Endpoint:** `GET /api/tokens`
 * **Health Check:** `GET /health`
